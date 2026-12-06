@@ -193,7 +193,7 @@ function PagerButtons({ page, pages, total, onPage }: { page: number; pages: num
   );
 }
 
-function Picker({ label, value, options, onChange }: { label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void }) {
+export function Picker({ label, value, options, onChange }: { label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void }) {
   return (
     <Dropdown
       label={label}

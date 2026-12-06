@@ -15,7 +15,8 @@ from FileStream.server import auth
 from FileStream.server.exceptions import FIleNotFound
 from FileStream.server.library_routes import PAGE_SIZE, poster_url
 from FileStream.utils.custom_dl import revoke_file
-from FileStream.utils.database import SORTS, db
+from FileStream.utils import activity
+from FileStream.utils.database import HISTORY_DAYS, SORTS, db
 from FileStream.utils.human_readable import humanbytes
 from FileStream.utils.library import (
     ALL_CATALOG, cast_photo_file, imports, import_posts, parse_names, person_terms,
@@ -591,6 +592,103 @@ async def delete_account(request: web.Request):
     await db.delete_account(account["_id"])
     auth.forget_account(account["_id"])
     return web.json_response({"ok": True})
+
+
+#---------------------[ ACTIVITY ]---------------------#
+
+ACTIVITY_DAYS = (1, 7, 30, 90)
+TIMEZONE = re.compile(r"[A-Za-z_]+(/[A-Za-z0-9_+-]+){0,2}|UTC")
+SUMMARY_SECONDS = 30
+# (days, tz) -> (summary, made at): the totals change slowly, the dashboard polls often
+summaries = {}
+
+
+def to_play(row: dict) -> dict:
+    return {
+        "id": str(row.get("_id", "")),
+        "file": row["file"],
+        "title": row.get("title") or "Unknown file",
+        "poster": f"/poster/{row['file']}.jpg",
+        "who": row.get("who"),
+        "account": row.get("account"),
+        "ip": row.get("ip") or "",
+        "client": row.get("client") or "",
+        "source": row.get("source") or "stream",
+        "started": row.get("started", 0),
+        "last": row.get("last", 0),
+        "seconds": int(row.get("seconds") or 0),
+        "position": int(row.get("position") or 0),
+        "duration": int(row.get("duration") or 0),
+        "bytes": int(row.get("bytes") or 0),
+        "open": bool(row.get("open")),
+    }
+
+
+async def activity_summary(days: int, tz: str) -> dict:
+    cached = summaries.get((days, tz))
+    if cached and time.time() - cached[1] < SUMMARY_SECONDS:
+        return cached[0]
+    now = time.time()
+    since = now - days * 86400
+    summary = {
+        "today": await db.play_stats(now - 86400),
+        "period": await db.play_stats(since),
+        "top_videos": [{"file": row["_id"], "title": row.get("title") or "Unknown file", "poster": f"/poster/{row['_id']}.jpg",
+                        "plays": row["plays"], "seconds": int(row["seconds"] or 0), "last": row.get("last", 0)}
+                       for row in await db.top_plays(since, "file")],
+        "top_viewers": [{"who": row["_id"] or "Unknown", "account": row.get("account"), "plays": row["plays"],
+                         "seconds": int(row["seconds"] or 0), "last": row.get("last", 0)}
+                        for row in await db.top_plays(since, "who")],
+        "per_day": [{"day": row["_id"], "plays": row["plays"], "seconds": int(row["seconds"] or 0)}
+                    for row in await db.plays_per_day(since, tz)],
+    }
+    summaries[(days, tz)] = (summary, now)
+    if len(summaries) > 20:
+        summaries.clear()
+    return summary
+
+
+@routes.get(f"{API}/activity")
+async def activity_overview(request: web.Request):
+    days = int(request.query.get("days", "7")) if request.query.get("days", "").isdigit() else 7
+    days = days if days in ACTIVITY_DAYS else 7
+    tz = request.query.get("tz", "UTC")
+    tz = tz if TIMEZONE.fullmatch(tz) else "UTC"
+    try:
+        summary = await activity_summary(days, tz)
+    except Exception:
+        # An unknown time zone name fails the day grouping; fall back rather than fail the page
+        summary = await activity_summary(days, "UTC")
+    return web.json_response({
+        "now": [to_play(row) for row in activity.watching_now()],
+        "days": days,
+        "keep_days": HISTORY_DAYS,
+        **summary,
+    }, headers={"Cache-Control": "no-store"})
+
+
+def history_filter(request: web.Request) -> dict:
+    query = request.query
+    account = query.get("account", "")
+    if account and account not in ("guest", auth.ADMIN):
+        account = object_id(account)
+    file = object_id(query["file"]) if query.get("file") else None
+    source = query.get("source") if query.get("source") in ("site", "stream") else None
+    return db.plays_query(account=account or None, file=file, source=source)
+
+
+@routes.get(f"{API}/activity/history")
+async def activity_history(request: web.Request):
+    limit = 50
+    rows, total = await db.find_plays(history_filter(request), skip=page_number(request), limit=limit)
+    return web.json_response({"items": [to_play(row) for row in rows], "total": total, "size": limit})
+
+
+@routes.delete(f"{API}/activity/history")
+async def clear_history(request: web.Request):
+    deleted = await db.clear_plays(history_filter(request))
+    summaries.clear()
+    return web.json_response({"deleted": deleted})
 
 
 #---------------------[ CHANNELS ]---------------------#

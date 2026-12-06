@@ -10,6 +10,8 @@ from FileStream.config import Telegram
 from FileStream.server.exceptions import FIleNotFound, InvalidHash
 from FileStream import utils, StartTime, __version__
 from FileStream.utils.custom_dl import CHUNK_SIZE
+from FileStream.utils import activity
+from FileStream.server import auth
 
 routes = web.RouteTableDef()
 
@@ -113,6 +115,10 @@ async def media_streamer(request: web.Request, db_id: str):
         await response.write_eof()
         return response
 
+    user = await auth.current_user(request)
+    watch = await activity.stream_opened(
+        db_id, user, auth.client_ip(request), request.headers.get("User-Agent", ""), from_bytes)
+
     offset = from_bytes - (from_bytes % CHUNK_SIZE)
     part_count = until_bytes // CHUNK_SIZE - offset // CHUNK_SIZE + 1
     body = tg_connect.yield_file(
@@ -122,6 +128,7 @@ async def media_streamer(request: web.Request, db_id: str):
     try:
         async for chunk in body:
             await response.write(chunk)
+            activity.stream_sent(watch, len(chunk))
         await response.write_eof()
     except (ClientConnectionResetError, ConnectionResetError):
         pass  # The player seeked away or closed
@@ -131,5 +138,6 @@ async def media_streamer(request: web.Request, db_id: str):
         if request.transport:
             request.transport.abort()
     finally:
+        activity.stream_closed(watch)
         await body.aclose()
     return response

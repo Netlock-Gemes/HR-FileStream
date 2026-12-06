@@ -1,8 +1,9 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Clapperboard, Eye, Film, LogOut, Puzzle, Radio, UserRound, Users } from "lucide-react";
+import { Activity, Clapperboard, Eye, Film, LogOut, Puzzle, Radio, UserRound, Users } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ActivityTab } from "@/components/admin/activity";
 import { AddonTab, CastTab, CatalogsTab, ChannelsTab } from "@/components/admin/library";
 import { Media } from "@/components/admin/media";
 import { ADMIN, Overview } from "@/components/admin/ui";
@@ -16,6 +17,7 @@ const TABS = [
   { id: "catalogs", label: "Catalogs", icon: Clapperboard },
   { id: "channels", label: "Channels", icon: Radio },
   { id: "users", label: "Users", icon: UserRound },
+  { id: "activity", label: "Activity", icon: Activity },
   { id: "addon", label: "Addon", icon: Puzzle },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
@@ -84,6 +86,7 @@ export default function Dashboard() {
         {tab === "catalogs" && <CatalogsTab overview={overview.data} />}
         {tab === "channels" && <ChannelsTab />}
         {tab === "users" && <UsersTab />}
+        {tab === "activity" && <ActivityTab />}
         {tab === "addon" && <AddonTab overview={overview.data} />}
 
         <div className="mt-16 flex gap-2 border-t border-line pt-4 md:hidden">

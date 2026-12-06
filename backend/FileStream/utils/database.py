@@ -8,6 +8,8 @@ from bson.errors import InvalidId
 from FileStream.config import Telegram
 from FileStream.server.exceptions import FIleNotFound
 
+# Watch history older than this is deleted by Mongo itself
+HISTORY_DAYS = 180
 NAME_COLLATION = Collation("en", strength=2)
 # Every order ends on _id, so pages never repeat or skip a video when values tie
 SORTS = {
@@ -46,6 +48,8 @@ class Database:
         self.accounts = self.db.accounts
         self.progress = self.db.progress
         self.saved = self.db.saved
+        # Watch history: one row per viewing session
+        self.plays = self.db.plays
 
     async def ensure_indexes(self):
         await self.file.create_index([("user_id", 1), ("file_unique_id", 1)])
@@ -58,6 +62,10 @@ class Database:
         await self.progress.create_index([("account", 1), ("file", 1)], unique=True)
         await self.progress.create_index([("account", 1), ("updated", -1)])
         await self.saved.create_index([("account", 1), ("file", 1)], unique=True)
+        await self.plays.create_index([("started", -1)])
+        await self.plays.create_index([("account", 1), ("started", -1)])
+        await self.plays.create_index([("file", 1), ("started", -1)])
+        await self.plays.create_index("created_at", expireAfterSeconds=HISTORY_DAYS * 86400)
 
 #---------------------[ NEW USER ]---------------------#
     def new_user(self, id):
@@ -426,6 +434,7 @@ class Database:
         await self.accounts.delete_one({"_id": ObjectId(_id)})
         await self.progress.delete_many({"account": str(_id)})
         await self.saved.delete_many({"account": str(_id)})
+        await self.plays.delete_many({"account": str(_id)})
 
     async def files_by_ids(self, ids):
         """Visible library videos, in the order of ids."""
@@ -472,6 +481,59 @@ class Database:
     async def saved_files(self, account, limit=200):
         rows = await self.saved.find({"account": account}).sort("time", -1).limit(limit).to_list(length=limit)
         return [row["file"] for row in rows]
+
+# ---------------------[ WATCH HISTORY ]---------------------#
+    @staticmethod
+    def plays_query(account=None, file=None, since=None, source=None):
+        query = {}
+        if account == "guest":
+            query["account"] = None
+        elif account:
+            query["account"] = account
+        if file:
+            query["file"] = file
+        if since:
+            query["started"] = {"$gte": since}
+        if source:
+            query["source"] = source
+        return query
+
+    async def find_plays(self, query, skip=0, limit=50):
+        rows = await self.plays.find(query).sort("started", -1).skip(skip).limit(limit).to_list(length=limit)
+        return rows, await self.plays.count_documents(query)
+
+    async def play_stats(self, since):
+        result = await self.plays.aggregate([
+            {"$match": {"started": {"$gte": since}}},
+            {"$group": {"_id": None, "plays": {"$sum": 1}, "seconds": {"$sum": "$seconds"},
+                        "bytes": {"$sum": "$bytes"}, "viewers": {"$addToSet": {"$ifNull": ["$account", "$ip"]}},
+                        "videos": {"$addToSet": "$file"}}},
+            {"$project": {"plays": 1, "seconds": 1, "bytes": 1, "viewers": {"$size": "$viewers"}, "videos": {"$size": "$videos"}}},
+        ]).to_list(length=1)
+        return result[0] if result else {"plays": 0, "seconds": 0, "bytes": 0, "viewers": 0, "videos": 0}
+
+    async def top_plays(self, since, by, limit=10):
+        """by: "file" for most watched videos, "who" for the busiest viewers."""
+        group = "$file" if by == "file" else {"$ifNull": ["$who", "$ip"]}
+        return await self.plays.aggregate([
+            {"$match": {"started": {"$gte": since}}},
+            {"$group": {"_id": group, "plays": {"$sum": 1}, "seconds": {"$sum": "$seconds"},
+                        "title": {"$last": "$title"}, "account": {"$last": "$account"}, "last": {"$max": "$last"}}},
+            {"$sort": {"plays": -1, "seconds": -1}},
+            {"$limit": limit},
+        ]).to_list(length=limit)
+
+    async def plays_per_day(self, since, tz="UTC"):
+        day = {"$dateToString": {"format": "%Y-%m-%d", "date": {"$toDate": {"$multiply": ["$started", 1000]}}, "timezone": tz}}
+        return await self.plays.aggregate([
+            {"$match": {"started": {"$gte": since}}},
+            {"$group": {"_id": day,
+                        "plays": {"$sum": 1}, "seconds": {"$sum": "$seconds"}}},
+            {"$sort": {"_id": 1}},
+        ]).to_list(length=None)
+
+    async def clear_plays(self, query):
+        return (await self.plays.delete_many(query)).deleted_count
 
 # ---------------------[ CHANNELS ]---------------------#
     async def list_channels(self):

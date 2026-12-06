@@ -16,6 +16,7 @@ from FileStream.bot.clients import initialize_clients
 from FileStream.utils.custom_dl import prewarm_streamers
 from FileStream.utils.database import db
 from FileStream.utils.library import setup_library
+from FileStream.utils import activity
 
 logging.basicConfig(
     level=logging.INFO,
@@ -58,6 +59,7 @@ async def start_services():
     await web.TCPSite(server, Server.BIND_ADDRESS, Server.PORT).start()
     await db.ensure_indexes()
     await setup_library()
+    activity.start()
     prewarm_task = asyncio.create_task(prewarm_streamers())
     print("------------------------------ DONE ------------------------------")
     print()
@@ -70,6 +72,7 @@ async def start_services():
     await idle()
 
 async def cleanup():
+    await activity.flush()
     await server.cleanup()
     await FileStream.stop()
 

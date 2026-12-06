@@ -13,6 +13,7 @@ from FileStream.server.exceptions import FIleNotFound
 from FileStream.utils.database import SORTS, db
 from FileStream.utils.human_readable import humanbytes
 from FileStream.utils.library import poster_url
+from FileStream.utils import activity
 
 routes = web.RouteTableDef()
 
@@ -352,6 +353,8 @@ async def save_progress(request: web.Request):
     if not (0 <= position <= duration < 7 * 24 * 3600):
         raise ValueError("That position is outside the video.")
     await db.save_progress(account_of(request), str(file_data["_id"]), position, duration)
+    await activity.heartbeat(str(file_data["_id"]), request["user"], auth.client_ip(request),
+                             request.headers.get("User-Agent", ""), position, duration)
     return web.json_response({"ok": True})
 
 
