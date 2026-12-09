@@ -353,9 +353,10 @@ class Database:
         return await self.catalogs.find(query).sort("order", 1).to_list(length=None)
 
     async def private_conditions(self):
-        """Leaves out videos in "Only me" catalogs. Empty when there are none."""
-        private = await self.catalogs.find({"private": True, "all": {"$ne": True}}).to_list(length=None)
-        return [{"$nor": [self.catalog_query(catalog) for catalog in private]}] if private else []
+        """Leaves out videos in catalogs that are switched off, for everyone but the admin.
+        The catalog with every video only hides its own row, or nothing would be left."""
+        off = await self.catalogs.find({"enabled": {"$ne": True}, "all": {"$ne": True}}).to_list(length=None)
+        return [{"$nor": [self.catalog_query(catalog) for catalog in off]}] if off else []
 
     async def get_catalog(self, _id):
         catalog = await self.catalogs.find_one({"_id": _id})

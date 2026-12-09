@@ -441,8 +441,6 @@ def catalog_fields(data: dict) -> dict:
         fields["name"] = name
     if "enabled" in data:
         fields["enabled"] = bool(data["enabled"])
-    if "private" in data:
-        fields["private"] = bool(data["private"])
     if "sort" in data:
         if data["sort"] not in SORTS:
             raise ValueError("Unknown sort order.")
@@ -462,7 +460,6 @@ async def to_catalog(catalog: dict) -> dict:
         "name": catalog["name"],
         "all": bool(catalog.get("all")),
         "enabled": bool(catalog.get("enabled")),
-        "private": bool(catalog.get("private")) and not catalog.get("all"),
         "sort": catalog.get("sort", "newest"),
         "cast": catalog.get("cast", []),
         "tags": catalog.get("tags", []),
@@ -500,11 +497,8 @@ async def add_catalog(request: web.Request):
 @routes.patch(API + "/catalogs/{id}")
 async def update_catalog(request: web.Request):
     _id = request.match_info["id"]
-    catalog = await db.get_catalog(_id)
-    fields = catalog_fields(await read_json(request))
-    if fields.get("private") and catalog.get("all"):
-        raise ValueError("The catalog with every video can't be Only me. Hide videos one by one instead.")
-    await db.update_catalog(_id, fields)
+    await db.get_catalog(_id)
+    await db.update_catalog(_id, catalog_fields(await read_json(request)))
     await db.bump_addon_revision()
     return web.json_response(await to_catalog(await db.get_catalog(_id)))
 

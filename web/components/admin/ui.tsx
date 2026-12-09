@@ -12,7 +12,7 @@ export type Item = {
 };
 export type Person = { id: string; name: string; aliases: string[]; photo: string | null; videos: number };
 export type Catalog = {
-  id: string; name: string; all: boolean; enabled: boolean; private: boolean; sort: string; cast: string[]; tags: string[];
+  id: string; name: string; all: boolean; enabled: boolean; sort: string; cast: string[]; tags: string[];
   keywords: string[]; channels: number[]; videos: number; removed: number; previews: string[];
 };
 export type Channel = { id: number; title: string | null; enabled: boolean; videos: number; import?: { running: boolean; scanned: number; added: number; error: string | null } | null };

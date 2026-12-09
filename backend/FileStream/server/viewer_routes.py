@@ -48,12 +48,12 @@ def account_of(request: web.Request) -> str:
 
 
 def is_admin(request: web.Request) -> bool:
-    """The admin sees "Only me" catalogs everywhere, also while viewing as a user."""
+    """The admin sees every catalog and video, also while viewing as a user."""
     return request["user"]["role"] == "admin"
 
 
 async def private_out(request: web.Request) -> list:
-    """Conditions that keep "Only me" catalogs' videos away from users."""
+    """Conditions that keep the videos of switched-off catalogs away from users."""
     if "private_out" not in request:
         request["private_out"] = [] if is_admin(request) else await db.private_conditions()
     return request["private_out"]
@@ -64,12 +64,11 @@ async def visible(request: web.Request, *conditions, search=None) -> dict:
 
 
 async def shown_catalogs(request: web.Request) -> list:
-    catalogs = await db.list_catalogs(enabled_only=True)
-    return catalogs if is_admin(request) else [catalog for catalog in catalogs if not catalog.get("private")]
+    return await db.list_catalogs(enabled_only=not is_admin(request))
 
 
 def check_catalog(request: web.Request, catalog: dict) -> None:
-    if not catalog.get("enabled") or (catalog.get("private") and not is_admin(request)):
+    if not catalog.get("enabled") and not is_admin(request):
         raise FIleNotFound
 
 
@@ -397,7 +396,7 @@ async def public_file(request: web.Request):
         name = os.path.splitext(name)[0]
     library = bool(file_data.get("library")) and not file_data.get("hidden")
     if library and (not user or user["role"] != "admin"):
-        # Videos in "Only me" catalogs still play from their link, but aren't shown as library titles
+        # Videos in switched-off catalogs still play from their link, but aren't shown as library titles
         private = await db.private_conditions()
         library = not private or bool(await db.count_library(db.library_query({"_id": file_data["_id"]}, *private, hidden=None)))
     viewer_site = bool(user) and auth.wants_viewer_site(request, user)

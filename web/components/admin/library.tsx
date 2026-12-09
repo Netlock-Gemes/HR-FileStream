@@ -216,9 +216,9 @@ function CatalogRow({ catalog, sorts, channels, onUp, onDown }: { catalog: Catal
         <button onClick={() => setOpen(!open)} className="min-w-0 flex-1 text-left">
           <span className="flex items-center gap-2 font-bold">
             {catalog.name}
-            {catalog.private && (
+            {!catalog.enabled && (
               <span className="data inline-flex items-center gap-1 rounded-[3px] bg-ink px-1.5 py-0.5 font-normal text-paper">
-                <Lock className="size-3" /> Only me
+                <Lock className="size-3" /> Only you
               </span>
             )}
           </span>
@@ -227,7 +227,14 @@ function CatalogRow({ catalog, sorts, channels, onUp, onDown }: { catalog: Catal
             {catalog.removed > 0 && `, ${catalog.removed} taken out`}
           </span>
         </button>
-        <Toggle checked={catalog.enabled} onChange={(enabled) => patch.mutate({ enabled })} label={`Show ${catalog.name}`} />
+        <div className="flex items-center gap-2 text-[0.84rem] text-muted" title={catalog.all ? "Off hides this row from users. Their videos stay." : "Off hides this catalog and every video in it from users. You still see all of it."}>
+          <Toggle
+            checked={catalog.enabled}
+            onChange={(enabled) => patch.mutate({ enabled }, { onSuccess: () => toast(enabled ? `${catalog.name} is shown to users` : catalog.all ? `${catalog.name} row hidden from users` : `${catalog.name} and its videos hidden from users`) })}
+            label={`Show ${catalog.name} to users`}
+          />
+          <span className="w-24">{catalog.enabled ? "Users see it" : "Hidden"}</span>
+        </div>
         <button onClick={() => setOpen(!open)} className="btn btn-line h-9 min-h-0 px-3 text-sm" aria-expanded={open}>
           {open ? "Close" : "Edit"}
         </button>
@@ -290,20 +297,6 @@ function CatalogRow({ catalog, sorts, channels, onUp, onDown }: { catalog: Catal
                 </Field>
               )}
             </>
-          )}
-          {!catalog.all && (
-            <div className="flex items-center justify-between gap-3 border-t border-line pt-4 md:col-span-2">
-              <div>
-                <p className="font-bold">Only me</p>
-                <p className="text-[0.84rem] text-muted">Users can&apos;t see this catalog or any video in it, anywhere on the site. You still see everything, also in View as user. Links already shared still play.</p>
-              </div>
-              <Toggle
-                checked={catalog.private}
-                disabled={patch.isPending}
-                onChange={(on) => patch.mutate({ private: on }, { onSuccess: () => toast(on ? "Hidden from users" : "Users can see it again") })}
-                label={`Only me: ${catalog.name}`}
-              />
-            </div>
           )}
           <div className="flex flex-wrap gap-2 md:col-span-2">
             <button className="btn btn-signal">Save catalog</button>
