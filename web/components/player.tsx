@@ -473,8 +473,9 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player({ src, pos
           />
           {(hover || drag !== null) && duration > 0 && (
             <span
-              className="data pointer-events-none absolute bottom-7 -translate-x-1/2 rounded-[3px] bg-white px-1.5 py-0.5 text-[0.75rem] text-[#0c0c0c]"
-              style={{ left: drag !== null ? `${(drag / duration) * 100}%` : hover!.x }}
+              className="data pointer-events-none absolute bottom-7 -translate-x-1/2 rounded-[3px] bg-white px-1.5 py-0.5 text-[0.75rem] whitespace-nowrap text-[#0c0c0c]"
+              // Kept a little inside the bar so the label never runs off the edge or wraps
+              style={{ left: `clamp(2rem, ${drag !== null ? `${(drag / duration) * 100}%` : `${hover!.x}px`}, calc(100% - 2rem))` }}
             >
               {clock(drag ?? hover!.time)}
             </span>
