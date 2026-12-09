@@ -20,7 +20,7 @@ const config: NextConfig = {
         afterFiles: [],
         fallback: [
           "/api/:path*", "/dashboard/api/:path*", "/dl/:path*", "/poster/:path*",
-          "/cast-photo/:path*", "/logout", "/view-as-user", "/view-as-admin", "/stremio/:path*",
+          "/cast-photo/:path*", "/dashboard/login", "/logout", "/view-as-user", "/view-as-admin", "/stremio/:path*",
         ].map((source) => ({ source, destination: `${backend}${source}` })),
       };
     },

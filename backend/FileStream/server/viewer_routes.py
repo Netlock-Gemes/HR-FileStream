@@ -47,6 +47,32 @@ def account_of(request: web.Request) -> str:
     return request["user"]["id"]
 
 
+def is_admin(request: web.Request) -> bool:
+    """The admin sees "Only me" catalogs everywhere, also while viewing as a user."""
+    return request["user"]["role"] == "admin"
+
+
+async def private_out(request: web.Request) -> list:
+    """Conditions that keep "Only me" catalogs' videos away from users."""
+    if "private_out" not in request:
+        request["private_out"] = [] if is_admin(request) else await db.private_conditions()
+    return request["private_out"]
+
+
+async def visible(request: web.Request, *conditions, search=None) -> dict:
+    return db.library_query(*conditions, *await private_out(request), search=search, hidden=False)
+
+
+async def shown_catalogs(request: web.Request) -> list:
+    catalogs = await db.list_catalogs(enabled_only=True)
+    return catalogs if is_admin(request) else [catalog for catalog in catalogs if not catalog.get("private")]
+
+
+def check_catalog(request: web.Request, catalog: dict) -> None:
+    if not catalog.get("enabled") or (catalog.get("private") and not is_admin(request)):
+        raise FIleNotFound
+
+
 def to_card(file_data: dict, progress: dict = None) -> dict:
     card = {
         "id": str(file_data["_id"]),
@@ -75,15 +101,15 @@ def watch_state(row: dict) -> str:
     return "finished" if row["position"] >= row["duration"] * FINISHED else "in_progress"
 
 
-async def continue_watching(account: str) -> list:
-    rows = [row for row in await db.recent_progress(account) if watch_state(row) == "in_progress"]
-    files = await db.files_by_ids([row["file"] for row in rows])
+async def continue_watching(request: web.Request) -> list:
+    rows = [row for row in await db.recent_progress(account_of(request)) if watch_state(row) == "in_progress"]
+    files = await db.files_by_ids([row["file"] for row in rows], *await private_out(request))
     by_file = {row["file"]: row for row in rows}
     return [to_card(file_data, by_file[str(file_data["_id"])]) for file_data in files]
 
 
-async def faces(names: list = None, limit: int = CAST_ROW) -> list:
-    counts = await db.cast_counts()
+async def faces(request: web.Request, names: list = None, limit: int = CAST_ROW) -> list:
+    counts = await db.cast_counts(db.library_query(*await private_out(request), hidden=None))
     people = await (db.cast_by_names(names) if names is not None else db.list_cast())
     people = [person for person in people if counts.get(person["name"])]
     if names is None:
@@ -130,28 +156,28 @@ async def me(request: web.Request):
 @routes.get("/api/home")
 async def home(request: web.Request):
     account = account_of(request)
-    visible = db.library_query(hidden=False)
+    shown = await visible(request)
     rows = []
-    for catalog in await db.list_catalogs(enabled_only=True):
-        query = db.library_query(db.catalog_query(catalog), hidden=False)
+    for catalog in await shown_catalogs(request):
+        query = await visible(request, db.catalog_query(catalog))
         files = await db.find_library(query, sort=catalog.get("sort", "newest"), limit=ROW_SIZE)
         if files:
             rows.append({"id": catalog["_id"], "name": catalog["name"], "items": await cards(request, files),
                          "total": await db.count_library(query)})
     if not rows:
-        files = await db.find_library(visible, limit=ROW_SIZE)
+        files = await db.find_library(shown, limit=ROW_SIZE)
         if files:
             rows.append({"id": "", "name": "Recently added", "items": await cards(request, files),
-                         "total": await db.count_library(visible)})
-    hero = await db.find_library(visible, limit=HERO_SIZE)
+                         "total": await db.count_library(shown)})
+    hero = await db.find_library(shown, limit=HERO_SIZE)
     return web.json_response({
         "hero": [{**to_card(file_data), "description": (file_data.get("description") or "")[:400]} for file_data in hero],
-        "continue": await continue_watching(account),
-        "saved": await cards(request, await db.files_by_ids(await db.saved_files(account, ROW_SIZE))),
-        "discover": await cards(request, await db.sample_library(visible, ROW_SIZE)),
+        "continue": await continue_watching(request),
+        "saved": await cards(request, await db.files_by_ids(await db.saved_files(account, ROW_SIZE), *await private_out(request))),
+        "discover": await cards(request, await db.sample_library(shown, ROW_SIZE)),
         "rows": rows,
-        "cast": await faces(),
-        "total": await db.count_library(visible),
+        "cast": await faces(request),
+        "total": await db.count_library(shown),
     })
 
 
@@ -163,6 +189,8 @@ async def title(request: web.Request):
     file_data = await db.get_library_file(request.match_info["id"])
     if file_data.get("hidden"):
         raise FIleNotFound
+    if not await db.count_library(await visible(request, {"_id": file_data["_id"]})):
+        raise FIleNotFound
     _id = str(file_data["_id"])
     cast = file_data.get("cast") or []
     tags = file_data.get("tags") or []
@@ -170,17 +198,17 @@ async def title(request: web.Request):
     more = []
     if cast or tags:
         alike = {"$or": [{"cast": {"$in": cast}}, {"tags": {"$in": tags}}]}
-        more = await db.find_library(db.library_query(others, alike, hidden=False), limit=ROW_SIZE)
+        more = await db.find_library(await visible(request, others, alike), limit=ROW_SIZE)
     if len(more) < 6:
         seen = [file_data["_id"], *(item["_id"] for item in more)]
-        more += await db.sample_library(db.library_query({"_id": {"$nin": seen}}, hidden=False), ROW_SIZE - len(more))
+        more += await db.sample_library(await visible(request, {"_id": {"$nin": seen}}), ROW_SIZE - len(more))
     progress = await db.get_progress(account, _id)
     return web.json_response({
         **to_card(file_data, progress),
         "position": progress["position"] if progress else 0,
         "description": file_data.get("description") or "",
         "file_name": file_data.get("file_name") or "",
-        "people": await faces(cast),
+        "people": await faces(request, cast),
         "saved": await db.is_saved(account, _id),
         "more": await cards(request, more),
     })
@@ -189,7 +217,7 @@ async def title(request: web.Request):
 @routes.get("/api/cast/{id}")
 async def cast_page(request: web.Request):
     person = await db.get_person(request.match_info["id"])
-    found = await faces([person["name"]])
+    found = await faces(request, [person["name"]])
     return web.json_response(found[0] if found else
                              {"id": str(person["_id"]), "name": person["name"], "photo": None, "videos": 0})
 
@@ -197,8 +225,7 @@ async def cast_page(request: web.Request):
 @routes.get("/api/catalog/{id}")
 async def catalog_info(request: web.Request):
     catalog = await db.get_catalog(request.match_info["id"])
-    if not catalog.get("enabled"):
-        raise FIleNotFound
+    check_catalog(request, catalog)
     return web.json_response({"id": catalog["_id"], "name": catalog["name"], "sort": catalog.get("sort", "newest")})
 
 
@@ -212,8 +239,7 @@ async def video_filters(request: web.Request) -> tuple:
 
     if query.get("catalog"):
         catalog = await db.get_catalog(query["catalog"])
-        if not catalog.get("enabled"):
-            raise FIleNotFound
+        check_catalog(request, catalog)
         conditions.append(db.catalog_query(catalog))
     cast = [name for name in query.getall("cast", []) if name][:20]
     if cast:
@@ -246,7 +272,7 @@ async def video_filters(request: web.Request) -> tuple:
         conditions.append({"_id": {"$in": object_ids(saved_order)}})
 
     term = query.get("q", "").strip()[:80]
-    return db.library_query(*conditions, search=term or None, hidden=False), saved_order
+    return await visible(request, *conditions, search=term or None), saved_order
 
 
 @routes.get("/api/videos")
@@ -294,13 +320,13 @@ async def videos(request: web.Request):
 
 @routes.get("/api/facets")
 async def facets(request: web.Request):
-    visible = db.library_query(hidden=False)
-    tag_counts = await db.tag_counts(visible)
-    counts = await db.channel_counts()
+    shown = await visible(request)
+    tag_counts = await db.tag_counts(shown)
+    counts = await db.channel_counts(db.library_query(*await private_out(request), hidden=None))
     return web.json_response({
         "catalogs": [{"id": catalog["_id"], "name": catalog["name"]}
-                     for catalog in await db.list_catalogs(enabled_only=True)],
-        "cast": await faces(limit=500),
+                     for catalog in await shown_catalogs(request)],
+        "cast": await faces(request, limit=500),
         "tags": [{"name": name, "videos": tag_counts[name]}
                  for name in sorted(tag_counts, key=lambda name: (-tag_counts[name], name.lower()))],
         "channels": [{"id": channel["_id"], "title": channel.get("title") or str(channel["_id"]),
@@ -308,14 +334,14 @@ async def facets(request: web.Request):
                      for channel in await db.list_channels() if counts.get(channel["_id"])],
         "sorts": [*SORTS, "random"],
         "page_sizes": list(PAGE_SIZES),
-        "total": await db.count_library(visible),
+        "total": await db.count_library(shown),
     })
 
 
 @routes.get("/api/random")
 async def random_videos(request: web.Request):
     count = number(request.query.get("count", ""), 1, 1, MAX_RANDOM)
-    files = await db.sample_library(db.library_query(hidden=False), count)
+    files = await db.sample_library(await visible(request), count)
     return web.json_response({"items": await cards(request, files)})
 
 
@@ -325,10 +351,10 @@ async def search(request: web.Request):
     term = request.query.get("q", "").strip()[:80]
     if not term:
         return web.json_response({"items": [], "cast": [], "tags": []})
-    files = await db.find_library(db.library_query(search=term, hidden=False), limit=8)
+    files = await db.find_library(await visible(request, search=term), limit=8)
     names = [person["name"] for person in await db.list_cast() if term.lower() in person["name"].lower()]
     tags = [tag for tag in await db.library_tags() if term.lower() in tag.lower()][:8]
-    return web.json_response({"items": await cards(request, files), "cast": await faces(names, 8), "tags": tags})
+    return web.json_response({"items": await cards(request, files), "cast": await faces(request, names, 8), "tags": tags})
 
 
 #---------------------[ MY LIST AND PROGRESS ]---------------------#
@@ -370,6 +396,10 @@ async def public_file(request: web.Request):
     if mime_type.startswith("video/"):
         name = os.path.splitext(name)[0]
     library = bool(file_data.get("library")) and not file_data.get("hidden")
+    if library and (not user or user["role"] != "admin"):
+        # Videos in "Only me" catalogs still play from their link, but aren't shown as library titles
+        private = await db.private_conditions()
+        library = not private or bool(await db.count_library(db.library_query({"_id": file_data["_id"]}, *private, hidden=None)))
     viewer_site = bool(user) and auth.wants_viewer_site(request, user)
     _id = str(file_data["_id"])
     return web.json_response({

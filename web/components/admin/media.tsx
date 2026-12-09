@@ -17,6 +17,9 @@ import { ADMIN, Catalog, Channel, ConfirmButton, Field, input, Item, names, Over
 type MediaPage = { items: Item[]; total: number; page_size: number };
 type Filters = { state: string; q: string; label: string; catalog: string; channel: string; sort: string; page: number };
 
+const PAGE_SIZES = [30, 50, 100, 200];
+const SIZE_KEY = "admin-media-page-size";
+
 const STATES = [
   { value: "", label: "All" },
   { value: "uncast", label: "Needs cast" },
@@ -38,12 +41,21 @@ export function Media({ overview }: { overview?: Overview }) {
   const catalogs = useQuery({ queryKey: ["admin", "catalogs"], queryFn: () => api<{ catalogs: Catalog[] }>(`${ADMIN}/catalogs`) });
   const channels = useQuery({ queryKey: ["admin", "channels"], queryFn: () => api<{ channels: Channel[] }>(`${ADMIN}/channels`) });
 
-  const pageSize = 30;
+  const [pageSize, setPageSize] = useState(30);
+  useEffect(() => {
+    const saved = Number(localStorage.getItem(SIZE_KEY));
+    if (PAGE_SIZES.includes(saved)) setPageSize(saved);
+  }, []);
+  const changeSize = (size: number) => {
+    setPageSize(size);
+    localStorage.setItem(SIZE_KEY, String(size));
+    set({ page: 1 });
+  };
   const media = useQuery({
-    queryKey: ["admin", "media", filters],
+    queryKey: ["admin", "media", filters, pageSize],
     queryFn: () =>
       api<MediaPage>(
-        `${ADMIN}/media${qs({ state: filters.state, q: filters.q, label: filters.label, catalog: filters.catalog, channel: filters.channel, sort: filters.sort, skip: (filters.page - 1) * pageSize })}`,
+        `${ADMIN}/media${qs({ state: filters.state, q: filters.q, label: filters.label, catalog: filters.catalog, channel: filters.channel, sort: filters.sort, skip: (filters.page - 1) * pageSize, size: pageSize })}`,
       ),
     placeholderData: keepPreviousData,
   });
@@ -91,6 +103,7 @@ export function Media({ overview }: { overview?: Overview }) {
           <Picker label="Channel" value={filters.channel} onChange={(channel) => set({ channel })} options={[{ value: "", label: "Any channel" }, ...(channels.data?.channels ?? []).map((channel) => ({ value: String(channel.id), label: channel.title ?? String(channel.id) }))]} />
         )}
         <Picker label="Sort" value={filters.sort} onChange={(sort) => set({ sort })} options={(overview?.sorts ?? ["newest"]).map((sort) => ({ value: sort, label: SORT_LABELS[sort] ?? sort }))} />
+        <Picker label="Videos per page" value={String(pageSize)} onChange={(size) => changeSize(Number(size))} options={PAGE_SIZES.map((size) => ({ value: String(size), label: `${size} per page` }))} />
       </div>
 
       {selected.size > 0 && (

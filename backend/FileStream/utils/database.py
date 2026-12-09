@@ -339,9 +339,9 @@ class Database:
         )
         return result.modified_count
 
-    async def cast_counts(self):
+    async def cast_counts(self, query=None):
         rows = await self.file.aggregate([
-            {"$match": {"library": True}},
+            {"$match": query or {"library": True}},
             {"$unwind": "$cast"},
             {"$group": {"_id": "$cast", "count": {"$sum": 1}}},
         ]).to_list(length=None)
@@ -351,6 +351,11 @@ class Database:
     async def list_catalogs(self, enabled_only=False):
         query = {"enabled": True} if enabled_only else {}
         return await self.catalogs.find(query).sort("order", 1).to_list(length=None)
+
+    async def private_conditions(self):
+        """Leaves out videos in "Only me" catalogs. Empty when there are none."""
+        private = await self.catalogs.find({"private": True, "all": {"$ne": True}}).to_list(length=None)
+        return [{"$nor": [self.catalog_query(catalog) for catalog in private]}] if private else []
 
     async def get_catalog(self, _id):
         catalog = await self.catalogs.find_one({"_id": _id})
@@ -436,7 +441,7 @@ class Database:
         await self.saved.delete_many({"account": str(_id)})
         await self.plays.delete_many({"account": str(_id)})
 
-    async def files_by_ids(self, ids):
+    async def files_by_ids(self, ids, *conditions):
         """Visible library videos, in the order of ids."""
         object_ids = []
         for _id in ids:
@@ -444,7 +449,7 @@ class Database:
                 object_ids.append(ObjectId(_id))
             except (InvalidId, TypeError):
                 pass
-        files = await self.file.find({"$and": [{"_id": {"$in": object_ids}}, self.library_query(hidden=False)]}).to_list(length=None)
+        files = await self.file.find({"$and": [{"_id": {"$in": object_ids}}, self.library_query(*conditions, hidden=False)]}).to_list(length=None)
         by_id = {str(file_data["_id"]): file_data for file_data in files}
         return [by_id[str(_id)] for _id in object_ids if str(_id) in by_id]
 
@@ -552,9 +557,9 @@ class Database:
     async def delete_channel(self, channel_id):
         await self.channels.delete_one({"_id": channel_id})
 
-    async def channel_counts(self):
+    async def channel_counts(self, query=None):
         rows = await self.file.aggregate([
-            {"$match": {"library": True}},
+            {"$match": query or {"library": True}},
             {"$group": {"_id": "$channel_id", "count": {"$sum": 1}}},
         ]).to_list(length=None)
         return {row["_id"]: row["count"] for row in rows}

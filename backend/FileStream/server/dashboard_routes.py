@@ -189,6 +189,9 @@ def to_item(file_data: dict) -> dict:
     }
 
 
+MEDIA_PAGE_SIZES = (30, 50, 100, 200)
+
+
 @routes.get(f"{API}/media")
 async def list_media(request: web.Request):
     query = request.query
@@ -206,11 +209,13 @@ async def list_media(request: web.Request):
         channel=int(channel) if channel.lstrip("-").isdigit() else None,
         hidden=True if state == "hidden" else None,
     )
-    files = await db.find_library(mongo_query, sort=query.get("sort", "newest"), skip=page_number(request), limit=PAGE_SIZE)
+    size = query.get("size", "")
+    size = int(size) if size.isdigit() and int(size) in MEDIA_PAGE_SIZES else PAGE_SIZE
+    files = await db.find_library(mongo_query, sort=query.get("sort", "newest"), skip=page_number(request), limit=size)
     return web.json_response({
         "items": [to_item(file_data) for file_data in files],
         "total": await db.count_library(mongo_query),
-        "page_size": PAGE_SIZE,
+        "page_size": size,
     })
 
 
@@ -436,6 +441,8 @@ def catalog_fields(data: dict) -> dict:
         fields["name"] = name
     if "enabled" in data:
         fields["enabled"] = bool(data["enabled"])
+    if "private" in data:
+        fields["private"] = bool(data["private"])
     if "sort" in data:
         if data["sort"] not in SORTS:
             raise ValueError("Unknown sort order.")
@@ -455,6 +462,7 @@ async def to_catalog(catalog: dict) -> dict:
         "name": catalog["name"],
         "all": bool(catalog.get("all")),
         "enabled": bool(catalog.get("enabled")),
+        "private": bool(catalog.get("private")) and not catalog.get("all"),
         "sort": catalog.get("sort", "newest"),
         "cast": catalog.get("cast", []),
         "tags": catalog.get("tags", []),
@@ -492,8 +500,11 @@ async def add_catalog(request: web.Request):
 @routes.patch(API + "/catalogs/{id}")
 async def update_catalog(request: web.Request):
     _id = request.match_info["id"]
-    await db.get_catalog(_id)
-    await db.update_catalog(_id, catalog_fields(await read_json(request)))
+    catalog = await db.get_catalog(_id)
+    fields = catalog_fields(await read_json(request))
+    if fields.get("private") and catalog.get("all"):
+        raise ValueError("The catalog with every video can't be Only me. Hide videos one by one instead.")
+    await db.update_catalog(_id, fields)
     await db.bump_addon_revision()
     return web.json_response(await to_catalog(await db.get_catalog(_id)))
 

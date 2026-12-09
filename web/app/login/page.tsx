@@ -33,7 +33,7 @@ export default function LoginPage() {
         </div>
         <form
           method="post"
-          action="/login"
+          action="/dashboard/login"
           onSubmit={() => setBusy(true)}
           className="mx-auto mt-16 w-full max-w-sm md:mt-0"
         >

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Camera, Check, Copy, Download, ExternalLink, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Camera, Check, Copy, Download, ExternalLink, Lock, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Dropdown } from "@/components/dropdown";
@@ -214,7 +214,14 @@ function CatalogRow({ catalog, sorts, channels, onUp, onDown }: { catalog: Catal
           )}
         </div>
         <button onClick={() => setOpen(!open)} className="min-w-0 flex-1 text-left">
-          <span className="block font-bold">{catalog.name}</span>
+          <span className="flex items-center gap-2 font-bold">
+            {catalog.name}
+            {catalog.private && (
+              <span className="data inline-flex items-center gap-1 rounded-[3px] bg-ink px-1.5 py-0.5 font-normal text-paper">
+                <Lock className="size-3" /> Only me
+              </span>
+            )}
+          </span>
           <span className="data mt-0.5 block truncate text-muted">
             {catalog.videos} videos{catalog.all ? ", everything" : rules.length ? `, ${rules.join("; ")}` : ", picked by hand"}
             {catalog.removed > 0 && `, ${catalog.removed} taken out`}
@@ -283,6 +290,20 @@ function CatalogRow({ catalog, sorts, channels, onUp, onDown }: { catalog: Catal
                 </Field>
               )}
             </>
+          )}
+          {!catalog.all && (
+            <div className="flex items-center justify-between gap-3 border-t border-line pt-4 md:col-span-2">
+              <div>
+                <p className="font-bold">Only me</p>
+                <p className="text-[0.84rem] text-muted">Users can&apos;t see this catalog or any video in it, anywhere on the site. You still see everything, also in View as user. Links already shared still play.</p>
+              </div>
+              <Toggle
+                checked={catalog.private}
+                disabled={patch.isPending}
+                onChange={(on) => patch.mutate({ private: on }, { onSuccess: () => toast(on ? "Hidden from users" : "Users can see it again") })}
+                label={`Only me: ${catalog.name}`}
+              />
+            </div>
           )}
           <div className="flex flex-wrap gap-2 md:col-span-2">
             <button className="btn btn-signal">Save catalog</button>
